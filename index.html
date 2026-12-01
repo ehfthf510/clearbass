@@ -262,7 +262,7 @@ async function openFolder(name,append){
   try{recs=await db("tracks","readonly",s=>s.index("folder").getAll(name))}catch(e){}
   if(!recs.length){info("'"+name+"' 폴더가 비어 있습니다.");return}
   recs.sort(nameCmp);
-  const batch=recs.map(r=>({file:r.blob,name:r.name,gain:r.gain}));
+  const batch=recs.map(r=>({file:r.blob,name:r.name,gain:r.gain==null?null:r.gain}));
   if(!append) clearList();
   const first=tracks.length;
   tracks.push(...batch);render();
