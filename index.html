@@ -52,8 +52,6 @@ input[type=text]{width:100%;font:inherit;font-size:1rem;color:var(--tx);backgrou
 .two{display:grid;grid-template-columns:1fr 1fr;gap:.4rem}
 .note{color:var(--mut);font-size:.75rem;line-height:1.45}
 #lib{display:flex;flex-direction:column;gap:.4rem}
-.seg3{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem}
-.seg3 button{padding:.45rem .15rem;font-size:.78rem}
 .frow{display:flex;align-items:center;gap:.4rem}
 .frow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem}
 .frow button{padding:.4rem .6rem;min-height:2.2rem;font-size:.8rem}
@@ -123,8 +121,6 @@ summary{cursor:pointer;font-size:.85rem;color:var(--c2);padding:.2rem 0}
 
   <section class="card">
     <div class="row"><h2>Auto Normalize</h2><span class="val" id="nT">0.0 dB</span><label class="sw"><input type="checkbox" id="autoOn" checked aria-label="Auto Normalize"><i></i></label></div>
-    <small class="note" id="nInfo"></small>
-    <div class="seg3" id="boost" aria-label="더 크게"></div>
   </section>
 
   <section class="card">
@@ -208,50 +204,21 @@ function applyDSP(snap){
   set(norm.gain,Math.pow(10,(on?normDb:0)/20),.05);
 }
 
-/* 자동 노멀라이징(곡 간 음량 통일): 청감 음량(LUFS 근사, K-weighting + 게이팅)과 true-peak를 곡마다 측정하고,
-   선택한 곡(재생목록) 전체가 "피크 천장(-1dBTP)을 넘지 않고 함께 도달할 수 있는 가장 높은 음량"으로 같아지도록 곡별 게인만 적용 */
-const CEIL=-1; let boost=0,target=null;
-const gainFor=tr=>(target==null||tr.lufs==null)?0:Math.max(-24,Math.min(18,target-tr.lufs));
-function recalc(){
-  let t=null,n=0;
-  for(const tr of tracks) if(tr.lufs!=null){n++;const m=tr.lufs+CEIL-tr.tp;if(t===null||m<t)t=m}
-  target=t===null?null:t+boost;
-  normDb=cur>=0&&tracks[cur]?gainFor(tracks[cur]):0;
-  applyDSP();
-  $("#nInfo").textContent=target==null?"기준: 곡을 추가하면 목록 전체의 음량을 맞춥니다.":"기준: 재생목록 "+n+"곡 · 목표 "+target.toFixed(1)+" LUFS"+(boost?" (+"+boost+"dB 더 크게)":"");
-}
-function measure(ab){
-  const sr=ab.sampleRate,N=ab.length,C=Math.min(2,ab.numberOfChannels),seg=Math.max(1,Math.round(sr*.1)),ns=Math.ceil(N/seg),S=new Float64Array(ns);
-  const K1=Math.tan(Math.PI*1681.974450955533/sr),Q1=.7071752369554196,Vh=Math.pow(10,3.999843853973347/20),Vb=Math.pow(Vh,.4996667741545416),A0=1+K1/Q1+K1*K1;
-  const b0=(Vh+Vb*K1/Q1+K1*K1)/A0,b1=2*(K1*K1-Vh)/A0,b2=(Vh-Vb*K1/Q1+K1*K1)/A0,a1=2*(K1*K1-1)/A0,a2=(1-K1/Q1+K1*K1)/A0;
-  const K2=Math.tan(Math.PI*38.13547087602444/sr),Q2=.5003270373238773,C0=1+K2/Q2+K2*K2,d1=2*(K2*K2-1)/C0,d2=(1-K2/Q2+K2*K2)/C0;
-  let tp=0;
-  for(let c=0;c<C;c++){
-    const x=ab.getChannelData(c);
-    let x1=0,x2=0,y1=0,y2=0,z1=0,z2=0,w1=0,w2=0;
-    for(let i=0;i<N;i++){
-      const v=x[i];
-      const y=b0*v+b1*x1+b2*x2-a1*y1-a2*y2;x2=x1;x1=v;y2=y1;y1=y;
-      const o=y-2*z1+z2-d1*w1-d2*w2;z2=z1;z1=y;w2=w1;w1=o;
-      S[(i/seg)|0]+=o*o;
-      const av=v<0?-v:v;if(av>tp)tp=av;
-      if(i>0&&i<N-2){const m=(-x[i-1]+9*v+9*x[i+1]-x[i+2])/16,am=m<0?-m:m;if(am>tp)tp=am} // 샘플 사이(2x) 피크 추정
-    }
-  }
-  const L=e=>-.691+10*Math.log10(e),nf=Math.floor(N/seg),P=[];
-  for(let k=0;k+4<=nf;k++)P.push((S[k]+S[k+1]+S[k+2]+S[k+3])/(4*seg));
-  const tpDb=20*Math.log10(tp||1e-6);
-  const g1=P.filter(e=>e>0&&L(e)>-70);
-  if(!g1.length) return {lufs:-70,tp:tpDb};
-  const avg=a=>a.reduce((s,v)=>s+v,0)/a.length,th=L(avg(g1))-10,g2=g1.filter(e=>L(e)>th);
-  return {lufs:L(avg(g2.length?g2:g1)),tp:tpDb};
+/* 자동 노멀라이징: RMS -14dBFS 목표, 피크 0dBFS 초과 금지 */
+function calcGain(ab){
+  let sum=0,n=0,pk=0;
+  for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<d.length;i++){const v=d[i],a=v<0?-v:v;sum+=v*v;if(a>pk)pk=a}n+=d.length}
+  const rmsDb=20*Math.log10(Math.sqrt(sum/n)||1e-6), pkDb=20*Math.log10(pk||1e-6);
+  return Math.max(Math.min(-14-rmsDb,-pkDb-.5,12),-18);
 }
 async function analyze(tr){
-  if(tr.lufs!=null||!ctx) return;
+  if(tr.gain!=null) return tr.gain;
+  if(!ctx) return 0;
   try{
     const ab=await ctx.decodeAudioData(await tr.file.arrayBuffer());
-    const m=measure(ab);tr.lufs=m.lufs;tr.tp=m.tp;
-  }catch(e){}
+    tr.gain=calcGain(ab);
+  }catch(e){tr.gain=0}
+  return tr.gain;
 }
 
 /* 일괄 분석 & 노멀라이즈 음원 저장 */
@@ -262,11 +229,11 @@ async function analyzeBatch(batch){
   if(!$("#autoOn").checked||!ctx) return;
   cancel=false;
   for(let i=0;i<batch.length&&!cancel;i++){
-    if(batch[i].lufs!=null) continue;
+    if(batch[i].gain!=null) continue;
     prog("음량 분석 중 "+(i+1)+" / "+batch.length+" · "+batch[i].name,i/batch.length);
     await analyze(batch[i]);
   }
-  prog(null);recalc();
+  prog(null);
 }
 /* 애창곡 폴더: 앱 내부 저장소(IndexedDB)에 원본 음원 + 노멀라이즈 보정값을 보관 */
 const dbp=new Promise((ok,no)=>{const r=indexedDB.open("cbp-lib",1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore("folders",{keyPath:"name"});d.createObjectStore("tracks",{keyPath:"id",autoIncrement:true}).createIndex("folder","folder")};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -295,10 +262,10 @@ async function openFolder(name,append){
   try{recs=await db("tracks","readonly",s=>s.index("folder").getAll(name))}catch(e){}
   if(!recs.length){info("'"+name+"' 폴더가 비어 있습니다.");return}
   recs.sort(nameCmp);
-  const batch=recs.map(r=>({file:r.blob,name:r.name,lufs:r.lufs==null?null:r.lufs,tp:r.tp==null?null:r.tp}));
+  const batch=recs.map(r=>({file:r.blob,name:r.name,gain:r.gain}));
   if(!append) clearList();
   const first=tracks.length;
-  tracks.push(...batch);render();recalc();
+  tracks.push(...batch);render();
   if(cur<0) load(first,true);
   info("'"+name+"' 폴더 "+batch.length+"곡을 "+(append?"목록에 추가했습니다.":"불러와 재생합니다."));
 }
@@ -325,7 +292,7 @@ async function saveTracks(list){
       if(seen.has(tr.name+"|"+sz)){dup++;continue}
       try{
         await analyze(tr); // 노멀라이즈 보정값 확정(이미 분석된 곡은 건너뜀)
-        await db("tracks","readwrite",s=>s.add({folder:name,name:tr.name,size:sz,lufs:tr.lufs==null?null:tr.lufs,tp:tr.tp==null?null:tr.tp,blob:tr.file}));
+        await db("tracks","readwrite",s=>s.add({folder:name,name:tr.name,size:sz,gain:tr.gain||0,blob:tr.file}));
         seen.add(tr.name+"|"+sz);ok++;
       }catch(e){fail++}
     }
@@ -360,9 +327,9 @@ async function load(i,play){
   if(url) URL.revokeObjectURL(url);
   url=URL.createObjectURL(tr.file); au.src=url;
   $("#tName").textContent=tr.name; $("#tSub").textContent=(i+1)+" / "+tracks.length;
-  render(); media(tr); normDb=gainFor(tr); applyDSP();
-  if($("#autoOn").checked) await analyze(tr); if(my!==token) return;
-  recalc();
+  render(); media(tr); normDb=0; applyDSP();
+  const g=$("#autoOn").checked?await analyze(tr):0; if(my!==token) return;
+  normDb=g; applyDSP();
   if(play) au.play().catch(()=>{});
 }
 function next(auto){
@@ -375,7 +342,7 @@ function next(auto){
 function prev(){if(au.currentTime>3){au.currentTime=0;return} load(cur<=0?tracks.length-1:cur-1,true)}
 function clearList(){
   token++;au.pause();au.removeAttribute("src");au.load();if(url){URL.revokeObjectURL(url);url=null}
-  tracks=[];cur=-1;normDb=0;render();recalc();
+  tracks=[];cur=-1;normDb=0;render();applyDSP();
   $("#tName").textContent="재생할 음원을 추가하세요";$("#tSub").textContent="Clear Bass Player";
 }
 
@@ -403,7 +370,7 @@ $("#bClr").onclick=clearList;
 ["cbOn","vol","autoOn"].forEach(id=>$("#"+id).addEventListener("input",()=>applyDSP()));
 $("#autoOn").addEventListener("change",async()=>{
   if(!$("#autoOn").checked||cur<0||!ctx) return;
-  const my=token; await analyze(tracks[cur]); if(my===token) recalc();
+  const my=token, g=await analyze(tracks[cur]); if(my===token){normDb=g;applyDSP()}
 });
 $("#cb").addEventListener("input",()=>applyDSP());
 au.onplay=()=>$("#play").textContent="⏸";au.onpause=()=>$("#play").textContent="▶";
@@ -459,10 +426,6 @@ addEventListener("drop",async e=>{
   addFiles(out.filter(Boolean));
 });
 
-// "더 크게" 스위치: 곡 간 음량은 계속 같게 유지하고 전체 목표만 +2/+4dB 올림(넘치는 피크는 출력 소프트 클리퍼가 부드럽게 눌러 줌)
-const markBoost=()=>document.querySelectorAll("#boost button").forEach((b,i)=>b.classList.toggle("on",[0,2,4][i]===boost));
-[["OFF",0],["+2dB",2],["+4dB",4]].forEach(([l,v])=>{const b=document.createElement("button");b.textContent="크게 "+l;b.onclick=()=>{boost=v;recalc();markBoost()};$("#boost").appendChild(b)});
-markBoost();recalc();
 applyDSP();
 if("serviceWorker" in navigator) addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 </script>
