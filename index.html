@@ -44,7 +44,18 @@ header button{padding:.5rem .6rem;font-size:.82rem}
 .val{font-variant-numeric:tabular-nums;color:var(--c2);font-size:.85rem;text-align:right;text-shadow:0 0 8px var(--glow)}
 .grid{display:grid;gap:.4rem;grid-template-columns:repeat(auto-fit,minmax(5.2rem,1fr))}
 .grid button{padding:.45rem .3rem;font-size:.8rem}
-.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:.4rem}
+.seg button{padding:.5rem .15rem;font-size:.8rem}
+[hidden]{display:none!important}
+progress{width:100%;height:.55rem;accent-color:var(--c2)}
+input[type=text]{width:100%;font:inherit;font-size:1rem;color:var(--tx);background:#0a1730;border:1px solid var(--ln);border-radius:.7rem;padding:.55rem .7rem}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:.4rem}
+.note{color:var(--mut);font-size:.75rem;line-height:1.45}
+#lib{display:flex;flex-direction:column;gap:.4rem}
+.frow{display:flex;align-items:center;gap:.4rem}
+.frow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem}
+.frow button{padding:.4rem .6rem;min-height:2.2rem;font-size:.8rem}
+summary{cursor:pointer;font-size:.85rem;color:var(--c2);padding:.2rem 0}
 #eq{display:flex;justify-content:space-between;gap:.25rem}
 #eq label{flex:1;display:flex;flex-direction:column;align-items:center;gap:.2rem;font-size:.72rem;color:var(--mut)}
 #eq input{writing-mode:vertical-lr;direction:rtl;height:clamp(84px,15dvh,130px);width:1.9rem}
@@ -70,6 +81,21 @@ header button{padding:.5rem .6rem;font-size:.82rem}
     <button id="bDir">📁 폴더 선택</button>
     <button id="bList" aria-label="재생목록">☰</button>
   </header>
+
+  <section class="card">
+    <div class="row"><h2>📂 애창곡 폴더</h2><span class="note" id="usage"></span></div>
+    <div id="lib"></div>
+    <details>
+      <summary>💾 현재 음원을 폴더에 저장</summary>
+      <div style="display:flex;flex-direction:column;gap:.5rem;margin-top:.5rem">
+        <input type="text" id="fname" value="내 애창곡" maxlength="40" aria-label="저장할 폴더 이름" placeholder="저장할 폴더 이름">
+        <div class="two"><button id="saveCur">현재 곡 저장</button><button id="saveAll">목록 전체 저장</button></div>
+      </div>
+    </details>
+    <small class="note" id="saveInfo">곡을 추가한 뒤 폴더 이름을 정해 저장하면 앱 안에 보관됩니다. 다음부터는 ▶ 재생만 누르면 바로 들을 수 있습니다.</small>
+  </section>
+
+  <div id="prog" class="card" hidden><div class="row"><span id="progT" style="flex:1;font-size:.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><button id="progX">건너뛰기</button></div><progress id="progB" max="1" value="0"></progress></div>
 
   <section id="now"><b id="tName">재생할 음원을 추가하세요</b><small id="tSub">Clear Bass Player</small></section>
 
@@ -101,6 +127,7 @@ header button{padding:.5rem .6rem;font-size:.82rem}
     <div class="row"><h2>5밴드 EQ</h2><button id="flat">Flat</button></div>
     <div id="eq"></div>
   </section>
+
 </div>
 
 <aside id="pl" aria-label="재생목록">
@@ -122,7 +149,8 @@ const AUDIO_RE=/\.(mp3|wav|flac|m4a|ogg|oga|opus|aac|wma)$/i;
 const MODES=[
  {k:"균형",  shF:85,shG:12,pF:55,pQ:1.2,pG:4,thr:-8, ratio:16,att:.002,rel:.12,comp:.2},
  {k:"깔끔",  shF:70,shG:9, pF:50,pQ:1.0,pG:2,thr:-11,ratio:20,att:.002,rel:.16,comp:.2},
- {k:"타격감",shF:90,shG:12,pF:65,pQ:1.4,pG:6,thr:-6, ratio:12,att:.008,rel:.09,comp:.3}];
+ {k:"타격감",shF:90,shG:12,pF:65,pQ:1.4,pG:6,thr:-6, ratio:12,att:.008,rel:.09,comp:.3},
+ {k:"단단",shF:60,shG:8,pF:62,pQ:1.5,pG:5,thr:-8,ratio:16,att:.01,rel:.08,comp:.2,hp:30,dip:-3}];
 const PRESETS=[
  ["Flat",0,[0,0,0,0,0]],
  ["Bass Boost",8,[2,0,0,2,3]],
@@ -132,7 +160,7 @@ const PRESETS=[
 
 let tracks=[],cur=-1,shuffle=false,repeat=false,normDb=0,mode=0,url=null,token=0;
 const RAW=location.hash==="#raw"; // 진단용: 주소 뒤에 #raw 를 붙이면 오디오 처리 없이 원본 재생
-let ctx,src,norm,lp,hp,shelf,punch,limiter,lmk,safe,eq=[],master;
+let ctx,src,norm,lp,hp,shelf,punch,limiter,lmk,safe,sub,dip,eq=[],master;
 
 /* audio → norm → ┬ LP×2(150Hz,24dB/oct) → shelf → punch → limiter ┐
                   └ HP×2(150Hz,24dB/oct) → EQ×5 ─────────────────────┴→ master → out */
@@ -145,6 +173,7 @@ function ensureCtx(){
   const Q=Math.SQRT1_2;
   lp=[bq("lowpass",150,Q),bq("lowpass",150,Q)]; hp=[bq("highpass",150,Q),bq("highpass",150,Q)];
   shelf=bq("lowshelf",85,null,0); punch=bq("peaking",55,1.2,0);
+  sub=bq("highpass",10,Q); dip=bq("peaking",200,1.0,0); // '단단' 모드용: 초저음 컷 / 200Hz 울림 감쇠
   limiter=ctx.createDynamicsCompressor(); limiter.knee.value=6;
   eq=[400,1000,2500,6300,16000].map(f=>bq("peaking",f,1.0,0));
   master=ctx.createGain();
@@ -152,7 +181,7 @@ function ensureCtx(){
   safe=ctx.createWaveShaper(); // 출력 클리핑 방지용 소프트 클리퍼
   { const c=new Float32Array(4097); for(let i=0;i<4097;i++){const x=i/2048-1,a=Math.abs(x);c[i]=a<=.85?x:Math.sign(x)*(.85+.15*Math.tanh((a-.85)/.15))} safe.curve=c; }
   src.connect(norm);
-  norm.connect(lp[0]); lp[0].connect(lp[1]); lp[1].connect(shelf); shelf.connect(punch); punch.connect(limiter); limiter.connect(lmk); lmk.connect(master);
+  norm.connect(lp[0]); lp[0].connect(lp[1]); lp[1].connect(sub); sub.connect(dip); dip.connect(shelf); shelf.connect(punch); punch.connect(limiter); limiter.connect(lmk); lmk.connect(master);
   norm.connect(hp[0]); hp[0].connect(hp[1]); let p=hp[1]; eq.forEach(e=>{p.connect(e);p=e}); p.connect(master);
   master.connect(safe); safe.connect(ctx.destination);
   eqR.forEach((r,i)=>eq[i].gain.value=+r.value);
@@ -167,6 +196,7 @@ function applyDSP(snap){
   if(!ctx){au.volume=$("#vol").value/100;return}
   const t=ctx.currentTime, tc=snap?.001:.04, set=(p,val,c)=>p.setTargetAtTime(val,t,c||tc);
   set(shelf.frequency,m.shF); set(shelf.gain,x*m.shG/10);
+  const cbo=$("#cbOn").checked; set(sub.frequency,cbo?(m.hp||10):10); set(dip.gain,cbo?(m.dip||0):0);
   set(punch.frequency,m.pF); set(punch.Q,m.pQ); set(punch.gain,x>0?x/10*m.pG:0);
   set(limiter.threshold,m.thr); set(limiter.ratio,m.ratio); set(limiter.attack,m.att); set(limiter.release,m.rel);
   const compDb=-m.comp*Math.max(x,0);
@@ -175,27 +205,115 @@ function applyDSP(snap){
 }
 
 /* 자동 노멀라이징: RMS -14dBFS 목표, 피크 0dBFS 초과 금지 */
+function calcGain(ab){
+  let sum=0,n=0,pk=0;
+  for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<d.length;i++){const v=d[i],a=v<0?-v:v;sum+=v*v;if(a>pk)pk=a}n+=d.length}
+  const rmsDb=20*Math.log10(Math.sqrt(sum/n)||1e-6), pkDb=20*Math.log10(pk||1e-6);
+  return Math.max(Math.min(-14-rmsDb,-pkDb-.5,12),-18);
+}
 async function analyze(tr){
   if(tr.gain!=null) return tr.gain;
   if(!ctx) return 0;
   try{
     const ab=await ctx.decodeAudioData(await tr.file.arrayBuffer());
-    let sum=0,n=0,pk=0;
-    for(let c=0;c<ab.numberOfChannels;c++){const d=ab.getChannelData(c);for(let i=0;i<d.length;i++){const v=d[i],a=v<0?-v:v;sum+=v*v;if(a>pk)pk=a}n+=d.length}
-    const rmsDb=20*Math.log10(Math.sqrt(sum/n)||1e-6), pkDb=20*Math.log10(pk||1e-6);
-    tr.gain=Math.max(Math.min(-14-rmsDb,-pkDb-.5,12),-18);
+    tr.gain=calcGain(ab);
   }catch(e){tr.gain=0}
   return tr.gain;
 }
+
+/* 일괄 분석 & 노멀라이즈 음원 저장 */
+let chain=Promise.resolve(),busy=false,cancel=false;
+function prog(t,v){$("#prog").hidden=t==null;if(t!=null){$("#progT").textContent=t;$("#progB").value=v||0}}
+$("#progX").onclick=()=>{cancel=true};
+async function analyzeBatch(batch){
+  if(!$("#autoOn").checked||!ctx) return;
+  cancel=false;
+  for(let i=0;i<batch.length&&!cancel;i++){
+    if(batch[i].gain!=null) continue;
+    prog("음량 분석 중 "+(i+1)+" / "+batch.length+" · "+batch[i].name,i/batch.length);
+    await analyze(batch[i]);
+  }
+  prog(null);
+}
+/* 애창곡 폴더: 앱 내부 저장소(IndexedDB)에 원본 음원 + 노멀라이즈 보정값을 보관 */
+const dbp=new Promise((ok,no)=>{const r=indexedDB.open("cbp-lib",1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore("folders",{keyPath:"name"});d.createObjectStore("tracks",{keyPath:"id",autoIncrement:true}).createIndex("folder","folder")};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+async function db(store,mode,fn){const d=await dbp,t=d.transaction(store,mode),r=fn(t.objectStore(store));return new Promise((ok,no)=>{t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>no(t.error)})}
+const info=m=>{$("#saveInfo").textContent=m};
+const nameCmp=(a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"});
+async function refreshLib(){
+  const box=$("#lib");box.textContent="";
+  let fs=[];
+  try{fs=await db("folders","readonly",s=>s.getAll())}catch(e){info("이 환경에서는 앱 저장소를 사용할 수 없습니다.");return}
+  fs.sort(nameCmp);
+  for(const f of fs){
+    const n=await db("tracks","readonly",s=>s.index("folder").count(f.name));
+    const row=document.createElement("div");row.className="frow";
+    const nm=document.createElement("span");nm.textContent="📁 "+f.name+" ("+n+")";
+    const mk=(t,fn,l)=>{const b=document.createElement("button");b.textContent=t;b.setAttribute("aria-label",l);b.onclick=fn;return b};
+    row.append(nm,mk("▶ 재생",()=>openFolder(f.name,false),"폴더 재생"),mk("＋",()=>openFolder(f.name,true),"목록에 추가"),mk("🗑",()=>delFolder(f.name),"폴더 삭제"));
+    box.appendChild(row);
+  }
+  if(!fs.length){const d=document.createElement("div");d.className="note";d.textContent="저장된 폴더가 없습니다. 곡을 추가한 뒤 아래에서 저장하세요.";box.appendChild(d)}
+  try{const e=await navigator.storage.estimate();$("#usage").textContent="사용 "+Math.round(e.usage/1048576)+" MB"}catch(e){}
+}
+async function openFolder(name,append){
+  ensureCtx();
+  let recs=[];
+  try{recs=await db("tracks","readonly",s=>s.index("folder").getAll(name))}catch(e){}
+  if(!recs.length){info("'"+name+"' 폴더가 비어 있습니다.");return}
+  recs.sort(nameCmp);
+  const batch=recs.map(r=>({file:r.blob,name:r.name,gain:r.gain}));
+  if(!append) clearList();
+  const first=tracks.length;
+  tracks.push(...batch);render();
+  if(cur<0) load(first,true);
+  info("'"+name+"' 폴더 "+batch.length+"곡을 "+(append?"목록에 추가했습니다.":"불러와 재생합니다."));
+}
+async function delFolder(name){
+  if(!confirm("'"+name+"' 폴더를 삭제할까요? (앱에 저장된 곡만 지워지고 원본 파일은 그대로입니다)")) return;
+  const d=await dbp,keys=await db("tracks","readonly",s=>s.index("folder").getAllKeys(name));
+  await new Promise((ok,no)=>{const t=d.transaction(["tracks","folders"],"readwrite");keys.forEach(k=>t.objectStore("tracks").delete(k));t.objectStore("folders").delete(name);t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error)});
+  info("'"+name+"' 폴더를 삭제했습니다.");refreshLib();
+}
+async function saveTracks(list){
+  if(busy) return;
+  const name=($("#fname").value||"").trim().slice(0,40)||"내 애창곡";
+  if(!list.length){info("저장할 곡이 없습니다. 먼저 음원을 추가하세요.");return}
+  busy=true;cancel=false;ensureCtx();
+  try{navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+  let ok=0,dup=0,fail=0;
+  try{
+    await db("folders","readwrite",s=>s.put({name}));
+    const have=await db("tracks","readonly",s=>s.index("folder").getAll(name));
+    const seen=new Set(have.map(r=>r.name+"|"+r.size));
+    for(let i=0;i<list.length&&!cancel;i++){
+      const tr=list[i],sz=tr.file.size;
+      prog("저장 중 "+(i+1)+" / "+list.length+" · "+tr.name,i/list.length);
+      if(seen.has(tr.name+"|"+sz)){dup++;continue}
+      try{
+        await analyze(tr); // 노멀라이즈 보정값 확정(이미 분석된 곡은 건너뜀)
+        await db("tracks","readwrite",s=>s.add({folder:name,name:tr.name,size:sz,gain:tr.gain||0,blob:tr.file}));
+        seen.add(tr.name+"|"+sz);ok++;
+      }catch(e){fail++}
+    }
+  }catch(e){fail++}
+  prog(null);busy=false;
+  info((cancel?"중단됨 · ":"")+"'"+name+"' 폴더에 "+ok+"곡 저장"+(dup?" · 이미 있는 "+dup+"곡 제외":"")+(fail?" · 실패 "+fail+"곡(저장 공간 부족일 수 있음)":""));
+  refreshLib();
+}
+$("#saveCur").onclick=()=>saveTracks(cur>=0?[tracks[cur]]:[]);
+$("#saveAll").onclick=()=>saveTracks(tracks.slice());
+refreshLib();
 
 /* 플레이리스트 */
 function isAudio(f){return (f.type&&f.type.startsWith("audio/"))||AUDIO_RE.test(f.name)}
 function addFiles(files){
   const add=[...files].filter(isAudio).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:"base"}));
   if(!add.length) return;
-  const first=tracks.length;
-  add.forEach(f=>tracks.push({file:f,name:f.name.replace(/\.[^.]+$/,""),gain:null}));
-  render(); if(cur<0) load(first,true);
+  const batch=add.map(f=>({file:f,name:f.name.replace(/\.[^.]+$/,""),gain:null}));
+  tracks.push(...batch); render(); ensureCtx();
+  // 추가한 음원을 먼저 일괄 노멀라이즈 분석한 뒤 첫 곡 재생
+  chain=chain.then(async()=>{await analyzeBatch(batch); const i=tracks.indexOf(batch[0]); if(cur<0&&i>=0) load(i,true)});
 }
 function render(){
   const ul=$("#list"); ul.textContent="";
